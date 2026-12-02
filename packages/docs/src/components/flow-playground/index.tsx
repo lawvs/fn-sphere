@@ -12,7 +12,7 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   createFunctionNode,
   createPlaygroundEdges,
@@ -35,29 +35,7 @@ const buttonClass =
 const inputClass =
   "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100";
 
-const getColorMode = () =>
-  document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-
-function useColorMode() {
-  const [colorMode, setColorMode] = useState<"light" | "dark">(getColorMode);
-
-  useEffect(() => {
-    const updateColorMode = () => setColorMode(getColorMode());
-    const observer = new MutationObserver(updateColorMode);
-
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  return colorMode;
-}
-
 export function FlowPlayground() {
-  const colorMode = useColorMode();
   const [name, setName] = useState("myFormula");
   const [nodes, setNodes, onNodesChange] = useNodesState(
     createPlaygroundNodes(),
@@ -233,7 +211,6 @@ export function FlowPlayground() {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
-              colorMode={colorMode}
               proOptions={{ hideAttribution: true }}
               defaultEdgeOptions={edgeDefaults}
               onNodesChange={onNodesChange}
