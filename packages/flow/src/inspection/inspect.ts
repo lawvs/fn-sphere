@@ -1,8 +1,17 @@
 import type { StandardFnSchema } from "@fn-sphere/core";
 import type { $ZodTuple, $ZodType } from "zod/v4/core";
-import { inspectConnections, type ResolvedFnNode } from "./connections.js";
-import { inspectGraph, indexUnique, orderFnNodes } from "./graph.js";
-import type { FlowSpec } from "../schema.js";
+import {
+  inspectConnections,
+  type AddError,
+  type ResolvedFnNode,
+} from "./connections.js";
+import {
+  inspectGraph,
+  indexUnique,
+  orderFnNodes,
+  type ActiveFlow,
+} from "./graph.js";
+import type { FlowFnNodeSpec, FlowSpec } from "../schema.js";
 import type { FlowAnalysis, FlowDiagnostic } from "../types.js";
 
 export type FlowOptions = {
@@ -22,13 +31,7 @@ const getInputSchemas = (fnSchema: Pick<StandardFnSchema, "define">) => {
   return tuple._zod.def.items as $ZodType[];
 };
 
-export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
-  const diagnostics: FlowDiagnostic[] = [];
-  const addError = (diagnostic: Omit<FlowDiagnostic, "severity">) => {
-    diagnostics.push({ ...diagnostic, severity: "error" });
-  };
-
-  const active = inspectGraph(flow);
+const validateGraphStructure = (active: ActiveFlow, addError: AddError) => {
   for (const nodeId of active.duplicateNodeIds) {
     addError({
       code: "duplicate-node-id",
@@ -43,12 +46,6 @@ export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
       edgeId,
     });
   }
-
-  const { byKey: fnByName, duplicates } = indexUnique(
-    fnList,
-    (fnSchema) => fnSchema.name,
-  );
-  const duplicateFnNames = new Set(duplicates);
 
   const requireOne = (kind: "input" | "output", count: number) => {
     if (count === 0) {
@@ -65,18 +62,21 @@ export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
   };
   requireOne("input", active.inputCount);
   requireOne("output", active.outputCount);
+};
 
-  for (const node of active.unreachable) {
-    diagnostics.push({
-      severity: "warning",
-      code: "unreachable-node",
-      message: `Node ${node.id} does not contribute to the flow output.`,
-      nodeId: node.id,
-    });
-  }
+const resolveFnNodes = (
+  nodes: readonly FlowFnNodeSpec[],
+  fnList: readonly StandardFnSchema[],
+  addError: AddError,
+) => {
+  const { byKey: fnByName, duplicates } = indexUnique(
+    fnList,
+    (fnSchema) => fnSchema.name,
+  );
+  const duplicateFnNames = new Set(duplicates);
 
   const fnByNodeId = new Map<string, ResolvedFnNode>();
-  for (const node of active.fnNodes) {
+  for (const node of nodes) {
     if (duplicateFnNames.has(node.fnName)) {
       addError({
         code: "duplicate-function-name",
@@ -110,6 +110,27 @@ export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
     });
   }
 
+  return fnByNodeId;
+};
+
+export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
+  const diagnostics: FlowDiagnostic[] = [];
+  const addError: AddError = (diagnostic) => {
+    diagnostics.push({ ...diagnostic, severity: "error" });
+  };
+
+  const active = inspectGraph(flow);
+  validateGraphStructure(active, addError);
+  for (const node of active.unreachable) {
+    diagnostics.push({
+      severity: "warning",
+      code: "unreachable-node",
+      message: `Node ${node.id} does not contribute to the flow output.`,
+      nodeId: node.id,
+    });
+  }
+
+  const fnByNodeId = resolveFnNodes(active.fnNodes, fnList, addError);
   const { inputSchemas, outputSchema } = inspectConnections({
     flow: active,
     fnByNodeId,

@@ -11,10 +11,12 @@ export type ResolvedFnNode = {
   outputSchema: $ZodType;
 };
 
+export type AddError = (diagnostic: Omit<FlowDiagnostic, "severity">) => void;
+
 type InspectConnectionsOptions = {
   flow: ActiveFlow;
   fnByNodeId: Map<string, ResolvedFnNode>;
-  addError: (diagnostic: Omit<FlowDiagnostic, "severity">) => void;
+  addError: AddError;
 };
 
 const isHandleIndex = (handle: number) =>
@@ -23,12 +25,12 @@ const isHandleIndex = (handle: number) =>
 type ResolvedSource =
   { type: "input"; handle: number } | { type: "fn"; schema: $ZodType };
 
-export const inspectConnections = ({
+const inspectEdges = ({
   flow,
   fnByNodeId,
   addError,
 }: InspectConnectionsOptions) => {
-  const { edges, nodeById, inputNode, outputNode, getIncomingEdges } = flow;
+  const { edges, nodeById, getIncomingEdges } = flow;
 
   // Presence records a consumer even when its schema cannot be resolved.
   const inputBindings = new Map<number, $ZodType | undefined>();
@@ -160,6 +162,14 @@ export const inspectConnections = ({
     }
   }
 
+  return inputBindings;
+};
+
+export const inspectConnections = (options: InspectConnectionsOptions) => {
+  const { flow, fnByNodeId, addError } = options;
+  const { inputNode, outputNode, getIncomingEdges } = flow;
+
+  const inputBindings = inspectEdges(options);
   const inputSchemas: $ZodType[] = [];
   const lastInputHandle = Math.max(-1, ...inputBindings.keys());
   for (let handle = 0; handle <= lastInputHandle; handle += 1) {
@@ -176,31 +186,26 @@ export const inspectConnections = ({
     });
   }
 
+  const requireInputEdge = (nodeId: string, handle: number, label?: string) => {
+    const edge = getIncomingEdges(nodeId, handle)[0];
+    if (!edge) {
+      addError({
+        code: "missing-input-edge",
+        message: `Missing edge for ${nodeId}.${label ?? handle}.`,
+        nodeId,
+        handle,
+      });
+    }
+    return edge;
+  };
+
   for (const [nodeId, fnNode] of fnByNodeId) {
     for (const handle of fnNode.inputSchemas.keys()) {
-      if (getIncomingEdges(nodeId, handle).length === 0) {
-        addError({
-          code: "missing-input-edge",
-          message: `Missing edge for ${nodeId}.${handle}.`,
-          nodeId,
-          handle,
-        });
-      }
+      requireInputEdge(nodeId, handle);
     }
   }
 
-  const outputEdge = outputNode
-    ? getIncomingEdges(outputNode.id, 0)[0]
-    : undefined;
-  if (outputNode && !outputEdge) {
-    addError({
-      code: "missing-input-edge",
-      message: `Missing edge for ${outputNode.id}.input.`,
-      nodeId: outputNode.id,
-      handle: 0,
-    });
-  }
-
+  const outputEdge = outputNode && requireInputEdge(outputNode.id, 0, "input");
   const outputSchema = outputEdge
     ? fnByNodeId.get(outputEdge.source)?.outputSchema
     : undefined;
