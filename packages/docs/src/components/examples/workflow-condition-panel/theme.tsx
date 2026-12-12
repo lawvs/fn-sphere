@@ -1,9 +1,7 @@
-import { useDraggable } from "@dnd-kit/react";
 import {
   createFilterTheme,
   useFilterGroup,
   useFilterRule,
-  useRootRule,
   useView,
   type FilterGroup,
   type FilterTheme,
@@ -20,11 +18,11 @@ import {
   type SelectHTMLAttributes,
 } from "react";
 import {
-  Grip,
+  ConditionDragHandle,
   GroupConditions,
+  useConditionDrag,
   useGroupDrag,
-  type ConditionDrag,
-} from "./drag-and-drop";
+} from "./dnd";
 
 type IconProps = {
   className?: string;
@@ -451,51 +449,27 @@ const templatesSpec = {
   RuleJoiner: () => null,
   SingleFilter: ({ rule }) => {
     const { FieldSelect, FilterDataInput, FilterSelect } = useView("templates");
-    const {
-      appendGroup,
-      appendRule,
-      removeRule,
-      selectedField,
-      selectedFilter,
-      moveRule,
-    } = useFilterRule(rule);
-    const { mapFieldName, mapFilterName } = useRootRule();
-    const field = selectedField ? mapFieldName(selectedField) : "condition";
-    const { ref, isDragSource } = useDraggable<ConditionDrag>({
-      id: rule.id,
-      data: {
-        field,
-        operator:
-          selectedField && selectedFilter
-            ? mapFilterName(selectedFilter, selectedField)
-            : "",
-        values: rule.args.flat().join(", "),
-        moveRule,
-      },
-    });
-
+    const filter = useFilterRule(rule);
+    const { appendGroup, appendRule, removeRule, selectedField } = filter;
+    const drag = useConditionDrag(rule, filter);
     const fieldName = String(selectedField?.path[0] ?? "");
     const FieldIcon = fieldIcons[fieldName] ?? BranchIcon;
     const [isMenuOpen, setIsMenuOpen] = useState(false);
 
     return (
       <div
-        data-workflow-rule={field}
+        data-workflow-rule={drag.field}
         className={cx(
           "group/filter-rule flex min-w-0 items-start",
-          isDragSource && "opacity-40",
+          drag.isDragSource && "opacity-40",
         )}
       >
         <div className="relative min-w-0 flex-1 rounded-lg border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]">
           <div className="relative flex min-w-0 border-b border-slate-200">
-            <button
-              ref={ref}
-              aria-label={`Move ${field}`}
-              className="mx-1 flex h-8 w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center self-center rounded-md border-0 bg-transparent text-slate-400 transition-colors hover:bg-violet-50 hover:text-violet-600 focus-visible:bg-violet-50 focus-visible:text-violet-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 active:cursor-grabbing"
-              type="button"
-            >
-              <Grip />
-            </button>
+            <ConditionDragHandle
+              buttonRef={drag.buttonRef}
+              field={drag.field}
+            />
             <div className="flex min-w-0 flex-1 items-center gap-2 py-0 pr-12 max-sm:gap-1 max-sm:pr-10">
               <FieldIcon className="h-4 w-4 shrink-0 text-slate-500 max-[360px]:hidden" />
               <FieldSelect

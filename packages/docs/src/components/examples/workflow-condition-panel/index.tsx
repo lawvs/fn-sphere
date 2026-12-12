@@ -3,7 +3,7 @@ import {
   FilterSphereProvider,
   useFilterSphere,
 } from "@fn-sphere/filter";
-import { ConditionDragProvider } from "./drag-and-drop";
+import { ConditionDragProvider } from "./dnd";
 import {
   createWorkflowDefaultRule,
   workflowFilterLabels,
