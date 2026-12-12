@@ -3,6 +3,7 @@ import {
   FilterSphereProvider,
   useFilterSphere,
 } from "@fn-sphere/filter";
+import { ConditionDragProvider } from "./dnd";
 import {
   createWorkflowDefaultRule,
   workflowFilterLabels,
@@ -22,7 +23,9 @@ export function WorkflowConditionPanel() {
 
   return (
     <FilterSphereProvider context={context} theme={workflowPanelTheme}>
-      <FilterBuilder />
+      <ConditionDragProvider>
+        <FilterBuilder />
+      </ConditionDragProvider>
     </FilterSphereProvider>
   );
 }
