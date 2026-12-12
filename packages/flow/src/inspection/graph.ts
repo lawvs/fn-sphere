@@ -1,9 +1,4 @@
-import type {
-  FlowEdgeSpec,
-  FlowFnNodeSpec,
-  FlowNodeSpec,
-  FlowSpec,
-} from "../schema.js";
+import type { FlowEdgeSpec, FlowSpec } from "../schema.js";
 
 // Keeps the first item per key and reports every later repeat.
 export const indexUnique = <T>(
@@ -23,7 +18,7 @@ export const indexUnique = <T>(
   return { byKey, duplicates };
 };
 
-export const indexFlow = (flow: FlowSpec) => {
+export const inspectGraph = (flow: FlowSpec) => {
   const { byKey: nodeById, duplicates: duplicateNodeIds } = indexUnique(
     flow.nodes,
     (node) => node.id,
@@ -33,14 +28,10 @@ export const indexFlow = (flow: FlowSpec) => {
     (edge) => edge.id,
   );
 
-  const inputNodes: FlowNodeSpec[] = [];
-  const outputNodes: FlowNodeSpec[] = [];
-  const fnNodes: FlowFnNodeSpec[] = [];
-  for (const node of flow.nodes) {
-    if (node.type === "input") inputNodes.push(node);
-    else if (node.type === "output") outputNodes.push(node);
-    else fnNodes.push(node);
-  }
+  const inputNodes = flow.nodes.filter((node) => node.type === "input");
+  const outputNodes = flow.nodes.filter((node) => node.type === "output");
+  const outputNode = outputNodes.length === 1 ? outputNodes[0] : undefined;
+  const fnNodes = flow.nodes.filter((node) => node.type === "fn");
 
   const incomingEdges = new Map<string, Map<number, FlowEdgeSpec[]>>();
   for (const edge of flow.edges) {
@@ -52,87 +43,63 @@ export const indexFlow = (flow: FlowSpec) => {
     incomingEdges.set(edge.target, edgesByHandle);
   }
 
+  // Each new source joins the same worklist, including nodes on invalid edges.
+  const reachable = new Set<string>();
+  if (outputNode) reachable.add(outputNode.id);
+  for (const id of reachable) {
+    for (const edges of incomingEdges.get(id)?.values() ?? []) {
+      for (const edge of edges) {
+        if (nodeById.has(edge.source)) reachable.add(edge.source);
+      }
+    }
+  }
+
   return {
-    nodeById,
-    edges: flow.edges,
-    inputNodes,
-    outputNodes,
-    fnNodes,
     duplicateNodeIds,
     duplicateEdgeIds,
-    incomingEdges,
-  };
-};
-
-type FlowIndex = ReturnType<typeof indexFlow>;
-
-export const getOutputSlice = (index: FlowIndex) => {
-  const outputNode =
-    index.outputNodes.length === 1 ? index.outputNodes[0] : undefined;
-  const nodeById = new Map<string, FlowNodeSpec>();
-  const visitInputs = (nodeId: string) => {
-    const node = index.nodeById.get(nodeId);
-    if (!node || nodeById.has(nodeId)) {
-      return;
-    }
-    nodeById.set(nodeId, node);
-
-    for (const edges of index.incomingEdges.get(nodeId)?.values() ?? []) {
-      for (const edge of edges) {
-        visitInputs(edge.source);
-      }
-    }
-  };
-
-  if (outputNode) {
-    visitInputs(outputNode.id);
-  }
-
-  return {
-    inputNode: index.inputNodes[0],
+    inputCount: inputNodes.length,
+    outputCount: outputNodes.length,
+    inputNode: inputNodes[0],
     outputNode,
     nodeById,
-    fnNodes: index.fnNodes.filter((node) => nodeById.has(node.id)),
-    // All incoming edges of an active target belong to the output slice.
-    edges: index.edges.filter((edge) => nodeById.has(edge.target)),
-    getIncomingEdges: (nodeId: string, handle: number): FlowEdgeSpec[] =>
-      index.incomingEdges.get(nodeId)?.get(handle) ?? [],
+    fnNodes: fnNodes.filter((node) => reachable.has(node.id)),
+    unreachable: outputNode
+      ? fnNodes.filter((node) => !reachable.has(node.id))
+      : [],
+    edges: flow.edges.filter((edge) => reachable.has(edge.target)),
+    getIncomingEdges: (id: string, handle: number): FlowEdgeSpec[] =>
+      incomingEdges.get(id)?.get(handle) ?? [],
   };
 };
 
-export type ActiveFlow = ReturnType<typeof getOutputSlice>;
+export type ActiveFlow = ReturnType<typeof inspectGraph>;
 
-export const orderFnNodes = (
-  fnNodes: FlowFnNodeSpec[],
-  edges: FlowEdgeSpec[],
-) => {
-  const fnNodeById = new Map(fnNodes.map((node) => [node.id, node]));
-  const outgoing = new Map<string, string[]>();
-  const inDegree = new Map(fnNodes.map((node) => [node.id, 0]));
-
-  for (const edge of edges) {
-    if (!fnNodeById.has(edge.source) || !fnNodeById.has(edge.target)) {
-      continue;
-    }
-    const targets = outgoing.get(edge.source) ?? [];
-    targets.push(edge.target);
-    outgoing.set(edge.source, targets);
-    inDegree.set(edge.target, inDegree.get(edge.target)! + 1);
+export const orderFnNodes = ({ fnNodes, edges }: ActiveFlow) => {
+  const dependencies = new Map<
+    string,
+    { pending: number; consumers: string[] }
+  >();
+  for (const { id } of fnNodes) {
+    dependencies.set(id, { pending: 0, consumers: [] });
+  }
+  for (const { source, target } of edges) {
+    const upstream = dependencies.get(source);
+    const downstream = dependencies.get(target);
+    if (!upstream || !downstream) continue;
+    upstream.consumers.push(target);
+    downstream.pending++;
   }
 
-  const queue = fnNodes.filter((node) => inDegree.get(node.id) === 0);
-  const orderedNodes: FlowFnNodeSpec[] = [];
-  for (let index = 0; index < queue.length; index += 1) {
-    const node = queue[index]!;
-    orderedNodes.push(node);
-    for (const targetId of outgoing.get(node.id) ?? []) {
-      const nextDegree = inDegree.get(targetId)! - 1;
-      inDegree.set(targetId, nextDegree);
-      if (nextDegree === 0) {
-        queue.push(fnNodeById.get(targetId)!);
-      }
+  // Keep declaration order for ready nodes and edge order for their consumers.
+  const order = fnNodes
+    .map((node) => node.id)
+    .filter((id) => dependencies.get(id)!.pending === 0);
+  for (const id of order) {
+    for (const target of dependencies.get(id)!.consumers) {
+      const downstream = dependencies.get(target)!;
+      downstream.pending--;
+      if (downstream.pending === 0) order.push(target);
     }
   }
-
-  return orderedNodes;
+  return order;
 };

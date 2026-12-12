@@ -1,7 +1,7 @@
 import type { StandardFnSchema } from "@fn-sphere/core";
 import { isCompatibleType } from "zod-compare";
 import type { $ZodType } from "zod/v4/core";
-import type { FlowEdgeSpec, FlowNodeSpec } from "../schema.js";
+import type { FlowEdgeSpec } from "../schema.js";
 import type { FlowDiagnostic } from "../types.js";
 import type { ActiveFlow } from "./graph.js";
 
@@ -33,127 +33,102 @@ export const inspectConnections = ({
   // Presence records a consumer even when its schema cannot be resolved.
   const inputBindings = new Map<number, $ZodType | undefined>();
 
-  const addEdgeError = (
+  const invalidHandle = (
     edge: FlowEdgeSpec,
-    code: FlowDiagnostic["code"],
+    side: "source" | "target",
     message: string,
-    nodeId: string,
-    handle?: number,
-  ) =>
+  ) => {
     addError({
-      code,
+      code: `invalid-${side}-handle`,
       message,
       edgeId: edge.id,
-      nodeId,
-      ...(handle === undefined ? {} : { handle }),
+      nodeId: edge[side],
+      handle: edge[`${side}Handle`],
     });
+    return undefined;
+  };
 
-  const inspectSource = (
-    edge: FlowEdgeSpec,
-    sourceNode: FlowNodeSpec | undefined,
-  ): ResolvedSource | undefined => {
-    if (!sourceNode) {
-      addEdgeError(
+  const inspectSource = (edge: FlowEdgeSpec): ResolvedSource | undefined => {
+    const { source, sourceHandle: handle } = edge;
+    const node = nodeById.get(source);
+    if (!node) {
+      addError({
+        code: "unknown-source-node",
+        message: `Unknown source node: ${source}`,
+        edgeId: edge.id,
+        nodeId: source,
+      });
+      return undefined;
+    }
+    if (node.type === "input") {
+      if (!isHandleIndex(handle)) {
+        return invalidHandle(edge, "source", `Invalid input handle: ${handle}`);
+      }
+      if (inputBindings.has(handle)) {
+        addError({
+          code: "multiple-input-consumers",
+          message: `Flow input handle ${handle} can only connect to one node.`,
+          edgeId: edge.id,
+          nodeId: source,
+          handle,
+        });
+      }
+      return { type: "input", handle };
+    }
+    if (node.type === "output") {
+      return invalidHandle(
         edge,
-        "unknown-source-node",
-        `Unknown source node: ${edge.source}`,
-        edge.source,
+        "source",
+        "Output nodes cannot be edge sources.",
       );
-      return undefined;
     }
-
-    if (sourceNode.type === "input") {
-      if (!isHandleIndex(edge.sourceHandle)) {
-        addEdgeError(
-          edge,
-          "invalid-source-handle",
-          `Invalid input handle: ${edge.sourceHandle}`,
-          sourceNode.id,
-          edge.sourceHandle,
-        );
-        return undefined;
-      }
-      return { type: "input", handle: edge.sourceHandle };
+    if (handle !== 0) {
+      return invalidHandle(
+        edge,
+        "source",
+        `Invalid function output handle: ${handle}`,
+      );
     }
-
-    if (sourceNode.type === "fn") {
-      if (edge.sourceHandle !== 0) {
-        addEdgeError(
-          edge,
-          "invalid-source-handle",
-          `Invalid function output handle: ${edge.sourceHandle}`,
-          sourceNode.id,
-          edge.sourceHandle,
-        );
-        return undefined;
-      }
-      const fnNode = fnByNodeId.get(sourceNode.id);
-      return fnNode ? { type: "fn", schema: fnNode.outputSchema } : undefined;
-    }
-
-    addEdgeError(
-      edge,
-      "invalid-source-handle",
-      "Output nodes cannot be edge sources.",
-      sourceNode.id,
-      edge.sourceHandle,
-    );
-    return undefined;
+    const schema = fnByNodeId.get(source)?.outputSchema;
+    return schema && { type: "fn", schema };
   };
 
-  const inspectTarget = (edge: FlowEdgeSpec, targetNode: FlowNodeSpec) => {
-    if (targetNode.type === "fn") {
-      const fnNode = fnByNodeId.get(targetNode.id);
-      const inputSchema = fnNode?.inputSchemas[edge.targetHandle];
-      if (!isHandleIndex(edge.targetHandle) || (fnNode && !inputSchema)) {
-        addEdgeError(
-          edge,
-          "invalid-target-handle",
-          `Invalid function input handle: ${edge.targetHandle}`,
-          targetNode.id,
-          edge.targetHandle,
-        );
-        return undefined;
-      }
-      return inputSchema;
+  const inspectTarget = (edge: FlowEdgeSpec) => {
+    const { target, targetHandle: handle } = edge;
+    // The output slice contains only edges targeting an existing node.
+    const node = nodeById.get(target)!;
+    if (node.type === "input") {
+      return invalidHandle(
+        edge,
+        "target",
+        "Input nodes cannot be edge targets.",
+      );
     }
-
-    if (targetNode.type === "output") {
-      if (edge.targetHandle !== 0) {
-        addEdgeError(
+    if (node.type === "output") {
+      if (handle !== 0) {
+        return invalidHandle(
           edge,
-          "invalid-target-handle",
-          `Invalid flow output handle: ${edge.targetHandle}`,
-          targetNode.id,
-          edge.targetHandle,
+          "target",
+          `Invalid flow output handle: ${handle}`,
         );
       }
       return undefined;
     }
-
-    addEdgeError(
-      edge,
-      "invalid-target-handle",
-      "Input nodes cannot be edge targets.",
-      targetNode.id,
-      edge.targetHandle,
-    );
-    return undefined;
+    const fn = fnByNodeId.get(target);
+    const schema = fn?.inputSchemas[handle];
+    if (!isHandleIndex(handle) || (fn && !schema)) {
+      return invalidHandle(
+        edge,
+        "target",
+        `Invalid function input handle: ${handle}`,
+      );
+    }
+    return schema;
   };
 
-  // Slice edges always target an active node.
   for (const edge of edges) {
-    const source = inspectSource(edge, nodeById.get(edge.source));
-    if (source?.type === "input" && inputBindings.has(source.handle)) {
-      addEdgeError(
-        edge,
-        "multiple-input-consumers",
-        `Flow input handle ${source.handle} can only connect to one node.`,
-        edge.source,
-        source.handle,
-      );
-    }
-    const targetSchema = inspectTarget(edge, nodeById.get(edge.target)!);
+    const source = inspectSource(edge);
+    const targetSchema = inspectTarget(edge);
     if (source?.type === "input") {
       inputBindings.set(
         source.handle,
@@ -175,13 +150,13 @@ export const inspectConnections = ({
 
     const portEdges = getIncomingEdges(edge.target, edge.targetHandle);
     if (portEdges.length > 1 && portEdges[0] === edge) {
-      addEdgeError(
-        edge,
-        "multiple-input-edges",
-        `Multiple edges target ${edge.target}.${edge.targetHandle}.`,
-        edge.target,
-        edge.targetHandle,
-      );
+      addError({
+        code: "multiple-input-edges",
+        message: `Multiple edges target ${edge.target}.${edge.targetHandle}.`,
+        edgeId: edge.id,
+        nodeId: edge.target,
+        handle: edge.targetHandle,
+      });
     }
   }
 
@@ -201,22 +176,17 @@ export const inspectConnections = ({
     });
   }
 
-  // Only read once inspection is error-free, when every input edge exists.
-  const inputEdgesByNodeId = new Map<string, FlowEdgeSpec[]>();
   for (const [nodeId, fnNode] of fnByNodeId) {
-    const inputEdges = fnNode.inputSchemas.map((_, index) => {
-      const inputEdge = getIncomingEdges(nodeId, index)[0];
-      if (!inputEdge) {
+    for (const handle of fnNode.inputSchemas.keys()) {
+      if (getIncomingEdges(nodeId, handle).length === 0) {
         addError({
           code: "missing-input-edge",
-          message: `Missing edge for ${nodeId}.${index}.`,
+          message: `Missing edge for ${nodeId}.${handle}.`,
           nodeId,
-          handle: index,
+          handle,
         });
       }
-      return inputEdge!;
-    });
-    inputEdgesByNodeId.set(nodeId, inputEdges);
+    }
   }
 
   const outputEdge = outputNode
@@ -235,10 +205,5 @@ export const inspectConnections = ({
     ? fnByNodeId.get(outputEdge.source)?.outputSchema
     : undefined;
 
-  return {
-    inputEdgesByNodeId,
-    inputSchemas,
-    outputEdge,
-    outputSchema,
-  };
+  return { inputSchemas, outputSchema };
 };

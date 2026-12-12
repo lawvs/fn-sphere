@@ -1,14 +1,8 @@
 import type { StandardFnSchema } from "@fn-sphere/core";
 import { z } from "zod";
 import type { $ZodFunction, $ZodTuple, $ZodType } from "zod/v4/core";
-import { inspectFlow, type ExecutableFlow } from "./inspection/inspect.js";
-import type { FlowEdgeSpec, FlowSpec } from "./schema.js";
+import { inspectFlow, type FlowOptions } from "./inspection/inspect.js";
 import type { FlowDiagnostic } from "./types.js";
-
-type CompileFlowOptions = {
-  flow: FlowSpec;
-  fnList: readonly StandardFnSchema[];
-};
 
 type RuntimeFn = (...args: unknown[]) => unknown;
 type CompiledFlowFunction = $ZodFunction<$ZodTuple, $ZodType>;
@@ -26,42 +20,16 @@ const implementFn = (fnSchema: StandardFnSchema): RuntimeFn =>
     ? (fnSchema.implement as RuntimeFn)
     : (fnSchema.define.implement(fnSchema.implement) as RuntimeFn);
 
-export function compileFlow(options: CompileFlowOptions): FlowCompilation {
+export function compileFlow(options: FlowOptions): FlowCompilation {
   const inspected = inspectFlow(options);
-  if (!inspected.valid) {
-    return inspected;
-  }
-  return {
-    valid: true,
-    diagnostics: inspected.diagnostics,
-    compiled: compileExecutable(inspected.executable),
-  };
-}
+  if (!inspected.valid) return inspected;
 
-// Resolves edges to value positions so the runtime closure keeps only plain indices.
-const planExecution = (executable: ExecutableFlow) => {
-  const inputCount = executable.inputSchemas.length;
-  const outputIndices = new Map(
-    executable.nodes.map((node, index) => [node.id, inputCount + index]),
-  );
-  const sourceIndex = (edge: FlowEdgeSpec) =>
-    edge.source === executable.inputNodeId
-      ? edge.sourceHandle
-      : outputIndices.get(edge.source)!;
-  return {
-    inputCount,
-    steps: executable.nodes.map((node) => ({
-      run: implementFn(node.fn),
-      inputs: node.inputEdges.map(sourceIndex),
-    })),
-    outputIndex: sourceIndex(executable.outputEdge),
-  };
-};
-
-function compileExecutable(
-  executable: ExecutableFlow,
-): StandardFnSchema<CompiledFlowFunction> {
-  const { inputCount, steps, outputIndex } = planExecution(executable);
+  const { inputSchemas, outputSchema, diagnostics } = inspected;
+  const inputCount = inputSchemas.length;
+  const steps = inspected.plan().map(({ fn, inputs }) => ({
+    run: implementFn(fn),
+    inputs,
+  }));
 
   const implement = (...values: unknown[]) => {
     // Reserve input positions; node results follow in topological order.
@@ -69,17 +37,17 @@ function compileExecutable(
     for (const { run, inputs } of steps) {
       values.push(run(...inputs.map((index) => values[index])));
     }
-    return values[outputIndex];
+    // Every active function feeds the sole output, so its source runs last.
+    return values.at(-1);
   };
 
-  const define = z.function({
-    input: executable.inputSchemas,
-    output: executable.outputSchema,
-  });
-
   return {
-    name: executable.name,
-    define,
-    implement,
+    valid: true,
+    diagnostics,
+    compiled: {
+      name: options.flow.name,
+      define: z.function({ input: inputSchemas, output: outputSchema }),
+      implement,
+    },
   };
 }

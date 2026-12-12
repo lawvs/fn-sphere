@@ -383,7 +383,83 @@ describe("analyzeFlow", () => {
   });
 });
 
+const connect = (
+  source: string,
+  target: string,
+  targetHandle = 0,
+): FlowEdgeSpec => ({
+  id: `${source}-${target}-${targetHandle}`,
+  source,
+  sourceHandle: 0,
+  target,
+  targetHandle,
+});
+
 describe("compileFlow", () => {
+  test("runs ready functions in declaration order and binds arguments by port", () => {
+    const calls: string[] = [];
+    const constant = (name: string, value: number) => ({
+      name,
+      define: z.function({ input: [], output: z.number() }),
+      implement: () => {
+        calls.push(name);
+        return value;
+      },
+    });
+    const compiled = compileValid({
+      flow: {
+        version: 1,
+        name: "difference",
+        nodes: [
+          { id: "input", type: "input" },
+          { id: "right", type: "fn", fnName: "two" },
+          { id: "left", type: "fn", fnName: "five" },
+          { id: "diff", type: "fn", fnName: "subtract" },
+          { id: "output", type: "output" },
+        ],
+        edges: [
+          connect("left", "diff"),
+          connect("right", "diff", 1),
+          connect("diff", "output"),
+        ],
+      },
+      fnList: [...arithmeticFns, constant("two", 2), constant("five", 5)],
+    });
+    expect(compiled.implement()).toBe(3);
+    expect(calls).toEqual(["two", "five"]);
+  });
+
+  test("handles a deep chain without exhausting the call stack", () => {
+    const chain = Array.from({ length: 12_000 }, (_, index) => ({
+      id: String(index),
+      type: "fn" as const,
+      fnName: "increment",
+    }));
+    const compiled = compileValid({
+      flow: {
+        version: 1,
+        name: "chain",
+        nodes: [
+          { id: "input", type: "input" },
+          ...chain,
+          { id: "output", type: "output" },
+        ],
+        edges: [
+          ...chain.map(({ id }, i) => connect(chain[i - 1]?.id ?? "input", id)),
+          connect(chain.at(-1)!.id, "output"),
+        ],
+      },
+      fnList: [
+        {
+          name: "increment",
+          define: z.function({ input: [z.number()], output: z.number() }),
+          implement: (value: number) => value + 1,
+        },
+      ],
+    });
+    expect(compiled.implement(1)).toBe(chain.length + 1);
+  });
+
   test("returns diagnostics for an invalid flow without compiling", () => {
     const flow = createFormula(
       validEdges.filter((edge) => edge.id !== "b-to-sum"),

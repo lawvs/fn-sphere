@@ -1,43 +1,14 @@
 import type { StandardFnSchema } from "@fn-sphere/core";
 import type { $ZodTuple, $ZodType } from "zod/v4/core";
 import { inspectConnections, type ResolvedFnNode } from "./connections.js";
-import {
-  getOutputSlice,
-  indexFlow,
-  indexUnique,
-  orderFnNodes,
-} from "./graph.js";
-import type { FlowEdgeSpec, FlowSpec } from "../schema.js";
+import { inspectGraph, indexUnique, orderFnNodes } from "./graph.js";
+import type { FlowSpec } from "../schema.js";
 import type { FlowAnalysis, FlowDiagnostic } from "../types.js";
 
-type InspectFlowOptions = {
+export type FlowOptions = {
   flow: FlowSpec;
   fnList: readonly StandardFnSchema[];
 };
-
-export type ExecutableFlow = {
-  inputNodeId: string;
-  inputSchemas: $ZodType[];
-  name: string;
-  nodes: {
-    id: string;
-    fn: StandardFnSchema;
-    inputEdges: FlowEdgeSpec[];
-  }[];
-  outputEdge: FlowEdgeSpec;
-  outputSchema: $ZodType;
-};
-
-type InspectFlowResult =
-  | {
-      valid: false;
-      diagnostics: FlowDiagnostic[];
-    }
-  | {
-      valid: true;
-      diagnostics: FlowDiagnostic[];
-      executable: ExecutableFlow;
-    };
 
 const getInputSchemas = (fnSchema: Pick<StandardFnSchema, "define">) => {
   const input = fnSchema.define._zod.def.input;
@@ -51,24 +22,21 @@ const getInputSchemas = (fnSchema: Pick<StandardFnSchema, "define">) => {
   return tuple._zod.def.items as $ZodType[];
 };
 
-export const inspectFlow = ({
-  flow,
-  fnList,
-}: InspectFlowOptions): InspectFlowResult => {
+export const inspectFlow = ({ flow, fnList }: FlowOptions) => {
   const diagnostics: FlowDiagnostic[] = [];
   const addError = (diagnostic: Omit<FlowDiagnostic, "severity">) => {
     diagnostics.push({ ...diagnostic, severity: "error" });
   };
 
-  const index = indexFlow(flow);
-  for (const nodeId of index.duplicateNodeIds) {
+  const active = inspectGraph(flow);
+  for (const nodeId of active.duplicateNodeIds) {
     addError({
       code: "duplicate-node-id",
       message: `Duplicate node id: ${nodeId}`,
       nodeId,
     });
   }
-  for (const edgeId of index.duplicateEdgeIds) {
+  for (const edgeId of active.duplicateEdgeIds) {
     addError({
       code: "duplicate-edge-id",
       message: `Duplicate edge id: ${edgeId}`,
@@ -95,22 +63,16 @@ export const inspectFlow = ({
       });
     }
   };
-  requireOne("input", index.inputNodes.length);
-  requireOne("output", index.outputNodes.length);
+  requireOne("input", active.inputCount);
+  requireOne("output", active.outputCount);
 
-  const active = getOutputSlice(index);
-
-  if (active.outputNode) {
-    for (const node of index.fnNodes) {
-      if (!active.nodeById.has(node.id)) {
-        diagnostics.push({
-          severity: "warning",
-          code: "unreachable-node",
-          message: `Node ${node.id} does not contribute to the flow output.`,
-          nodeId: node.id,
-        });
-      }
-    }
+  for (const node of active.unreachable) {
+    diagnostics.push({
+      severity: "warning",
+      code: "unreachable-node",
+      message: `Node ${node.id} does not contribute to the flow output.`,
+      nodeId: node.id,
+    });
   }
 
   const fnByNodeId = new Map<string, ResolvedFnNode>();
@@ -148,13 +110,13 @@ export const inspectFlow = ({
     });
   }
 
-  const connections = inspectConnections({
+  const { inputSchemas, outputSchema } = inspectConnections({
     flow: active,
     fnByNodeId,
     addError,
   });
 
-  const orderedNodes = orderFnNodes(active.fnNodes, active.edges);
+  const orderedNodes = orderFnNodes(active);
   if (orderedNodes.length !== active.fnNodes.length) {
     addError({
       code: "cycle",
@@ -162,43 +124,41 @@ export const inspectFlow = ({
     });
   }
 
+  const inputNode = active.inputNode;
   if (
     diagnostics.some((diagnostic) => diagnostic.severity === "error") ||
-    !active.inputNode ||
-    !connections.outputEdge ||
-    !connections.outputSchema
+    !inputNode ||
+    !outputSchema
   ) {
-    return {
-      valid: false,
-      diagnostics,
-    };
+    return { valid: false as const, diagnostics };
   }
 
-  // Error-free inspection guarantees each active function and input edge is resolved.
-  const nodes = orderedNodes.map((node) => {
-    const resolved = fnByNodeId.get(node.id)!;
-    return {
-      id: node.id,
-      fn: resolved.fn,
-      inputEdges: connections.inputEdgesByNodeId.get(node.id)!,
-    };
-  });
+  // Only compilation needs value positions. Every source has been validated.
+  const plan = () => {
+    const slots = new Map<string, number>();
+    return orderedNodes.map((id, index) => {
+      const { fn, inputSchemas: parameters } = fnByNodeId.get(id)!;
+      const inputs = parameters.map((_, handle) => {
+        const edge = active.getIncomingEdges(id, handle)[0]!;
+        return edge.source === inputNode.id
+          ? edge.sourceHandle
+          : slots.get(edge.source)!;
+      });
+      slots.set(id, inputSchemas.length + index);
+      return { fn, inputs };
+    });
+  };
 
   return {
-    valid: true,
+    valid: true as const,
     diagnostics,
-    executable: {
-      inputNodeId: active.inputNode.id,
-      inputSchemas: connections.inputSchemas,
-      name: flow.name,
-      nodes,
-      outputEdge: connections.outputEdge,
-      outputSchema: connections.outputSchema,
-    },
+    inputSchemas,
+    outputSchema,
+    plan,
   };
 };
 
-export const analyzeFlow = (options: InspectFlowOptions): FlowAnalysis => {
+export const analyzeFlow = (options: FlowOptions): FlowAnalysis => {
   const { valid, diagnostics } = inspectFlow(options);
   return { valid, diagnostics };
 };
