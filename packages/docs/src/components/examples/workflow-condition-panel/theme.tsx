@@ -1,7 +1,9 @@
+import { useDraggable } from "@dnd-kit/react";
 import {
   createFilterTheme,
   useFilterGroup,
   useFilterRule,
+  useRootRule,
   useView,
   type FilterGroup,
   type FilterTheme,
@@ -17,6 +19,12 @@ import {
   type ReactNode,
   type SelectHTMLAttributes,
 } from "react";
+import {
+  Grip,
+  GroupConditions,
+  useGroupDrag,
+  type ConditionDrag,
+} from "./drag-and-drop";
 
 type IconProps = {
   className?: string;
@@ -184,7 +192,9 @@ const PanelSelect = <T,>({
           aria-label={resolvedAriaLabel}
           className={cx(
             "flex min-h-11 w-full min-w-0 items-center gap-2 border-0 bg-transparent text-left text-[15px] font-medium text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:cursor-not-allowed disabled:text-slate-400",
-            ariaLabel === "Field" ? "pl-0 pr-2" : "px-3",
+            ariaLabel === "Field"
+              ? "pl-0 pr-2 max-sm:gap-1 max-sm:pr-1 max-sm:text-sm"
+              : "px-3",
           )}
         >
           <span className="min-w-0 flex-1 truncate">
@@ -338,7 +348,7 @@ const AddButton = ({
   onClick: () => void;
 }) => (
   <button
-    className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-[15px] font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+    className="inline-flex h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-[15px] font-semibold max-sm:gap-1.5 max-sm:px-2 max-sm:text-sm text-slate-900 shadow-sm transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
     type="button"
     onClick={onClick}
   >
@@ -350,7 +360,7 @@ const AddButton = ({
 const getRailBottomInset = (group: FilterGroup): number => {
   const lastCondition = group.conditions.at(-1);
   return lastCondition?.type === "FilterGroup" &&
-    lastCondition.conditions.length > 1
+    lastCondition.conditions.length > 0
     ? 12 + getRailBottomInset(lastCondition)
     : 16;
 };
@@ -358,96 +368,136 @@ const getRailBottomInset = (group: FilterGroup): number => {
 const templatesSpec = {
   FilterGroupContainer: ({ children, rule, ...props }) => {
     const {
-      ruleState: { isRoot },
+      ruleState: { isRoot, depth },
       appendChildGroup,
       appendChildRule,
       toggleGroupOp,
     } = useFilterGroup(rule);
 
-    const hasMultipleConditions = rule.conditions.length > 1;
-    const groupRail = hasMultipleConditions ? (
-      <div
-        className="pointer-events-none absolute left-6 top-4 w-4 rounded-l-xl border-y border-l border-slate-200"
-        style={{ bottom: getRailBottomInset(rule) }}
-      />
-    ) : null;
-    const groupOperator = hasMultipleConditions ? (
-      <button
-        className="absolute left-6 top-1/2 inline-flex h-6 -translate-x-1/2 -translate-y-1/2 items-center rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600 shadow-sm transition hover:border-violet-200 hover:text-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
-        type="button"
-        onClick={() => {
-          toggleGroupOp();
-        }}
-      >
-        {rule.op === "and" ? "And" : "Or"}
-      </button>
-    ) : null;
+    const drag = useGroupDrag(rule);
+    const active = drag.activeGap !== undefined;
+    const indented = !isRoot || rule.conditions.length > 1;
+    const hasConditions = rule.conditions.length > 0;
+    const groupRail =
+      indented && hasConditions ? (
+        <div
+          className={cx(
+            "pointer-events-none absolute left-6 top-4 w-4 rounded-l-xl border-y border-l max-sm:left-5 max-sm:w-3",
+            active ? "border-violet-300" : "border-slate-200",
+          )}
+          style={{ bottom: getRailBottomInset(rule) }}
+        />
+      ) : null;
+    const groupOperator =
+      indented && (hasConditions || drag.isDragging) ? (
+        <button
+          className={cx(
+            "absolute left-6 top-1/2 inline-flex h-6 -translate-x-1/2 -translate-y-1/2 items-center rounded-md border px-2 text-xs font-medium shadow-sm transition hover:border-violet-200 hover:text-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 max-sm:left-5 max-sm:px-1.5 max-sm:text-[11px]",
+            active
+              ? "border-violet-300 bg-violet-50 text-violet-700"
+              : "border-slate-200 bg-white text-slate-600",
+          )}
+          disabled={!hasConditions}
+          type="button"
+          onClick={() => {
+            toggleGroupOp();
+          }}
+        >
+          {rule.op === "and" ? "And" : "Or"}
+        </button>
+      ) : null;
 
-    if (isRoot) {
-      return (
-        <div {...props}>
-          <div
-            className={cx(
-              "relative flex flex-col gap-3 rounded-xl border border-slate-100 bg-slate-50",
-              hasMultipleConditions ? "py-3 pl-12 pr-3" : "p-3",
-            )}
-          >
-            {groupRail}
-            {groupOperator}
-            {children}
-          </div>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <AddButton
-              icon={<BranchIcon className="h-4 w-4 text-slate-900" />}
-              onClick={() => {
-                appendChildRule();
-              }}
-            >
-              Add condition
-            </AddButton>
-            <AddButton
-              icon={<FolderPlusIcon className="h-4 w-4 text-slate-900" />}
-              onClick={() => {
-                appendChildGroup();
-              }}
-            >
-              Add group
-            </AddButton>
-          </div>
-        </div>
-      );
-    }
-
-    return (
+    const group = (
       <div
         className={cx(
-          "group/filter-group relative flex flex-col gap-3 rounded-xl bg-slate-50",
-          hasMultipleConditions ? "py-3 pl-12 pr-3" : "p-3",
+          "relative flex min-w-0 flex-col rounded-xl bg-slate-50",
+          isRoot && "border border-slate-100",
+          indented ? "pl-12 pr-3 max-sm:pl-10 max-sm:pr-2" : "px-3",
         )}
-        {...props}
+        {...(!isRoot && props)}
       >
         {groupRail}
         {groupOperator}
-        {children}
+        <GroupConditions group={rule} depth={depth} {...drag}>
+          {children}
+        </GroupConditions>
+      </div>
+    );
+    if (!isRoot) return group;
+    return (
+      <div data-workflow-panel="" {...props}>
+        {group}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <AddButton
+            icon={<BranchIcon className="h-4 w-4 text-slate-900" />}
+            onClick={() => {
+              appendChildRule();
+            }}
+          >
+            Add condition
+          </AddButton>
+          <AddButton
+            icon={<FolderPlusIcon className="h-4 w-4 text-slate-900" />}
+            onClick={() => {
+              appendChildGroup();
+            }}
+          >
+            Add group
+          </AddButton>
+        </div>
       </div>
     );
   },
   RuleJoiner: () => null,
   SingleFilter: ({ rule }) => {
     const { FieldSelect, FilterDataInput, FilterSelect } = useView("templates");
-    const { appendGroup, appendRule, removeRule, selectedField } =
-      useFilterRule(rule);
+    const {
+      appendGroup,
+      appendRule,
+      removeRule,
+      selectedField,
+      selectedFilter,
+      moveRule,
+    } = useFilterRule(rule);
+    const { mapFieldName, mapFilterName } = useRootRule();
+    const field = selectedField ? mapFieldName(selectedField) : "condition";
+    const { ref, isDragSource } = useDraggable<ConditionDrag>({
+      id: rule.id,
+      data: {
+        field,
+        operator:
+          selectedField && selectedFilter
+            ? mapFilterName(selectedFilter, selectedField)
+            : "",
+        values: rule.args.flat().join(", "),
+        moveRule,
+      },
+    });
 
     const fieldName = String(selectedField?.path[0] ?? "");
     const FieldIcon = fieldIcons[fieldName] ?? BranchIcon;
     const [isMenuOpen, setIsMenuOpen] = useState(false);
 
     return (
-      <div className="group/filter-rule flex min-w-0 items-start">
+      <div
+        data-workflow-rule={field}
+        className={cx(
+          "group/filter-rule flex min-w-0 items-start",
+          isDragSource && "opacity-40",
+        )}
+      >
         <div className="relative min-w-0 flex-1 rounded-lg border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]">
           <div className="relative flex min-w-0 border-b border-slate-200">
-            <div className="flex min-w-0 flex-1 items-center gap-2 py-0 pl-3 pr-12">
-              <FieldIcon className="h-4 w-4 shrink-0 text-slate-500" />
+            <button
+              ref={ref}
+              aria-label={`Move ${field}`}
+              className="mx-1 flex h-8 w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center self-center rounded-md border-0 bg-transparent text-slate-400 transition-colors hover:bg-violet-50 hover:text-violet-600 focus-visible:bg-violet-50 focus-visible:text-violet-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 active:cursor-grabbing"
+              type="button"
+            >
+              <Grip />
+            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-2 py-0 pr-12 max-sm:gap-1 max-sm:pr-10">
+              <FieldIcon className="h-4 w-4 shrink-0 text-slate-500 max-[360px]:hidden" />
               <FieldSelect
                 aria-label="Field"
                 className="min-w-0 flex-1"
