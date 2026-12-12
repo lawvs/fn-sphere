@@ -416,7 +416,7 @@ const templatesSpec = {
       >
         {groupRail}
         {groupOperator}
-        <GroupConditions group={rule} depth={depth} {...drag}>
+        <GroupConditions group={rule} depth={depth} drag={drag}>
           {children}
         </GroupConditions>
       </div>
@@ -451,25 +451,22 @@ const templatesSpec = {
     const { FieldSelect, FilterDataInput, FilterSelect } = useView("templates");
     const filter = useFilterRule(rule);
     const { appendGroup, appendRule, removeRule, selectedField } = filter;
-    const drag = useConditionDrag(rule, filter);
+    const { field, isDragSource, buttonRef } = useConditionDrag(rule, filter);
     const fieldName = String(selectedField?.path[0] ?? "");
     const FieldIcon = fieldIcons[fieldName] ?? BranchIcon;
     const [isMenuOpen, setIsMenuOpen] = useState(false);
 
     return (
       <div
-        data-workflow-rule={drag.field}
+        data-workflow-rule={field}
         className={cx(
           "group/filter-rule flex min-w-0 items-start",
-          drag.isDragSource && "opacity-40",
+          isDragSource && "opacity-40",
         )}
       >
         <div className="relative min-w-0 flex-1 rounded-lg border border-slate-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.08)]">
           <div className="relative flex min-w-0 border-b border-slate-200">
-            <ConditionDragHandle
-              buttonRef={drag.buttonRef}
-              field={drag.field}
-            />
+            <ConditionDragHandle buttonRef={buttonRef} field={field} />
             <div className="flex min-w-0 flex-1 items-center gap-2 py-0 pr-12 max-sm:gap-1 max-sm:pr-10">
               <FieldIcon className="h-4 w-4 shrink-0 text-slate-500 max-[360px]:hidden" />
               <FieldSelect

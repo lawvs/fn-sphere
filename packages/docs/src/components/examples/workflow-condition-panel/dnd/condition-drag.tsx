@@ -7,20 +7,23 @@ import {
 } from "@fn-sphere/filter";
 import type { Ref } from "react";
 
-type RuleState = ReturnType<typeof useFilterRule>;
+type DragFields = Pick<
+  ReturnType<typeof useFilterRule>,
+  "selectedField" | "selectedFilter" | "moveRule"
+>;
 
 export type ConditionDrag = {
   field: string;
   operator: string;
   values: string;
-  moveRule: RuleState["moveRule"];
+  moveRule: DragFields["moveRule"];
 };
 
 export type ConditionSource = Draggable<ConditionDrag>;
 
 export function useConditionDrag(
   rule: SingleFilter,
-  { selectedField, selectedFilter, moveRule }: RuleState,
+  { selectedField, selectedFilter, moveRule }: DragFields,
 ) {
   const { mapFieldName, mapFilterName } = useRootRule();
   const field = selectedField ? mapFieldName(selectedField) : "condition";
@@ -78,11 +81,8 @@ export function ConditionDragHandle({
   );
 }
 
-export function ConditionDragSummary({
-  field,
-  operator,
-  values,
-}: ConditionDrag) {
+export function renderConditionSummary({ data }: ConditionSource) {
+  const { field, operator, values } = data;
   // DragOverlay tracks the handle's box. Center the grip in that same box.
   return (
     <div

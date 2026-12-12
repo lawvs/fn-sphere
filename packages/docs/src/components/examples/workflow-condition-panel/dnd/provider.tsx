@@ -1,4 +1,4 @@
-import { Accessibility, AutoScroller } from "@dnd-kit/dom";
+import { Accessibility, AutoScroller, defaultPreset } from "@dnd-kit/dom";
 import {
   DragDropProvider,
   DragOverlay,
@@ -6,19 +6,58 @@ import {
 } from "@dnd-kit/react";
 import type { FilterGroup } from "@fn-sphere/filter";
 import type { ReactNode } from "react";
-import {
-  ConditionDragSummary,
-  type ConditionDrag,
-  type ConditionSource,
-} from "./condition-drag";
+import { renderConditionSummary, type ConditionSource } from "./condition-drag";
 import { getDropIndex, isCurrentGap } from "./drop-index";
 import { isInsideGroup, type DragData, type GroupTarget } from "./group-drop";
 
-type Events = DragDropEventHandlers<DragData, ConditionSource, GroupTarget>;
-type EndEvent = Parameters<Events["onDragEnd"]>[0];
+export function ConditionDragProvider({ children }: { children: ReactNode }) {
+  return (
+    <DragDropProvider<DragData, ConditionSource, GroupTarget>
+      onDragEnd={(event) => {
+        const move = getMove(event);
+        if (move) move.condition.moveRule(move.group, move.index);
+      }}
+      onDragMove={moveByKeyboard}
+      plugins={plugins}
+    >
+      {children}
+      <DragOverlay
+        className="pointer-events-none m-0 overflow-visible border-0 bg-transparent p-0"
+        dropAnimation={{ duration: 0 }}
+      >
+        {renderConditionSummary}
+      </DragOverlay>
+    </DragDropProvider>
+  );
+}
+
+type ConditionEvent = {
+  operation: { source: ConditionSource | null; target: GroupTarget | null };
+  canceled?: boolean;
+  nativeEvent?: Event;
+};
+
+function getMove({ operation, canceled, nativeEvent }: ConditionEvent) {
+  const { source, target } = operation;
+  if (canceled || !source || !target) return;
+
+  // A pointer can leave the panel between the last collision and pointerup.
+  if (
+    nativeEvent instanceof PointerEvent &&
+    !isInsideGroup(target.element, nativeEvent.clientX, nativeEvent.clientY)
+  ) {
+    return;
+  }
+
+  const { group, gap } = target.data;
+  const index = getDropIndex(group, gap, source.id);
+  return index === null ? undefined : { condition: source.data, group, index };
+}
+
+type Handlers = DragDropEventHandlers<DragData, ConditionSource, GroupTarget>;
 
 // Step between real gaps, including adjacent parent and child gaps only 12px apart.
-const moveByKeyboard: Events["onDragMove"] = (event, manager) => {
+const moveByKeyboard: Handlers["onDragMove"] = (event, manager) => {
   if (!(event.nativeEvent instanceof KeyboardEvent) || !event.by) return;
   event.preventDefault();
   const { position, source } = event.operation;
@@ -34,44 +73,23 @@ const moveByKeyboard: Events["onDragMove"] = (event, manager) => {
   if (next) manager.actions.move({ to: next, propagate: false });
 };
 
-function getMove({
-  canceled,
-  nativeEvent,
-  operation: { source, target },
-}: EndEvent) {
-  if (canceled || !source || !target) return;
-  // A pointer can leave the panel between the last collision and pointerup.
-  if (
-    nativeEvent instanceof PointerEvent &&
-    !isInsideGroup(target.element, nativeEvent.clientX, nativeEvent.clientY)
-  )
-    return;
-  const { group, gap } = target.data;
-  const index = getDropIndex(group, gap, source.id);
-  return index === null ? undefined : { condition: source.data, group, index };
-}
-
 function describePosition(group: FilterGroup, index: number) {
   return `position ${index + 1} in the ${group.op.toUpperCase()} group`;
 }
 
 const accessibility = Accessibility.configure({
   announcements: {
-    dragstart({ operation: { source } }: Parameters<Events["onDragStart"]>[0]) {
+    dragstart({ operation: { source } }: ConditionEvent) {
       return source ? `Picked up ${source.data.field}.` : undefined;
     },
-    dragover({
-      operation: { source, target },
-    }: Parameters<Events["onDragOver"]>[0]) {
+    dragover(event: ConditionEvent) {
       // Clearing the target on drop must not replace the final announcement.
-      if (!source || !target) return undefined;
-      const { group, gap } = target.data;
-      const index = getDropIndex(group, gap, source.id);
-      return index === null
-        ? undefined
-        : `${source.data.field}, ${describePosition(group, index)}.`;
+      const move = getMove(event);
+      return move
+        ? `${move.condition.field}, ${describePosition(move.group, move.index)}.`
+        : undefined;
     },
-    dragend(event: EndEvent) {
+    dragend(event: ConditionEvent) {
       const move = getMove(event);
       return move
         ? `Dropped ${move.condition.field} at ${describePosition(move.group, move.index)}.`
@@ -79,31 +97,10 @@ const accessibility = Accessibility.configure({
     },
   },
 });
-const scrollNearEdge = AutoScroller.configure({ threshold: { x: 0, y: 0.07 } });
 
-export function ConditionDragProvider({ children }: { children: ReactNode }) {
-  return (
-    <DragDropProvider<DragData, ConditionSource, GroupTarget>
-      plugins={(defaults) =>
-        defaults.map((plugin) => {
-          if (plugin === Accessibility) return accessibility;
-          if (plugin === AutoScroller) return scrollNearEdge;
-          return plugin;
-        })
-      }
-      onDragMove={moveByKeyboard}
-      onDragEnd={(event) => {
-        const move = getMove(event);
-        if (move) move.condition.moveRule(move.group, move.index);
-      }}
-    >
-      {children}
-      <DragOverlay<ConditionDrag, ConditionSource>
-        className="pointer-events-none m-0 overflow-visible border-0 bg-transparent p-0"
-        dropAnimation={{ duration: 0 }}
-      >
-        {({ data }) => <ConditionDragSummary {...data} />}
-      </DragOverlay>
-    </DragDropProvider>
-  );
-}
+const scrollNearEdge = AutoScroller.configure({ threshold: { x: 0, y: 0.07 } });
+const plugins = defaultPreset.plugins.map((plugin) => {
+  if (plugin === Accessibility) return accessibility;
+  if (plugin === AutoScroller) return scrollNearEdge;
+  return plugin;
+});

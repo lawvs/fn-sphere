@@ -10,21 +10,6 @@ type Destination = { group: FilterGroup; gap: number };
 export type GroupTarget = Droppable<Destination>;
 export type DragData = ConditionDrag | Destination;
 
-export function isInsideGroup(
-  element: Element | null | undefined,
-  x: number,
-  y: number,
-) {
-  const bounds = element?.parentElement?.getBoundingClientRect();
-  return (
-    bounds &&
-    x >= bounds.left &&
-    x <= bounds.right &&
-    y >= bounds.top &&
-    y <= bounds.bottom
-  );
-}
-
 export function useGroupDrag(group: FilterGroup) {
   const { source, target } = useDragOperation<
     DragData,
@@ -43,21 +28,45 @@ export function useGroupDrag(group: FilterGroup) {
 type GroupProps = {
   group: FilterGroup;
   depth: number;
-  activeGap: number | undefined;
-  isDragging: boolean;
+  drag: ReturnType<typeof useGroupDrag>;
+  children: ReactNode;
 };
 
-function Gap({
-  group,
-  gap,
-  depth,
-  activeGap,
-  isDragging,
-}: GroupProps & { gap: number }) {
+export function GroupConditions({ group, depth, drag, children }: GroupProps) {
+  const items = Children.toArray(children);
+  const empty = depth > 0 && items.length === 0;
+  const showHint = empty && drag.isDragging && drag.activeGap === undefined;
+
+  // Keep each gap keyed by position, independent of the moving rules.
+  const slot = (gap: number) => (
+    <Gap
+      key={`gap-${gap}`}
+      data={{ group, gap }}
+      depth={depth}
+      active={gap === drag.activeGap}
+      empty={empty}
+      showHint={showHint}
+    />
+  );
+  return [
+    ...items.flatMap((child, gap) => [slot(gap), child]),
+    slot(items.length),
+  ];
+}
+
+type GapProps = {
+  data: Destination;
+  depth: number;
+  active: boolean;
+  empty: boolean;
+  showHint: boolean;
+};
+
+function Gap({ data, depth, active, empty, showHint }: GapProps) {
   const element = useRef<HTMLDivElement>(null);
   useDroppable<Destination>({
-    id: `${group.id}:${gap}`,
-    data: { group, gap },
+    id: `${data.group.id}:${data.gap}`,
+    data,
     element,
     collisionPriority: depth,
     collisionDetector(input) {
@@ -68,15 +77,14 @@ function Gap({
         : null;
     },
   });
-  const active = activeGap === gap;
-  const empty = !group.conditions.length && depth > 0;
+
   return (
     <div
       ref={element}
       data-drop-active={active || undefined}
       className={empty ? "relative ml-1.5 h-6" : "relative h-3"}
     >
-      {empty && isDragging && !active && (
+      {showHint && (
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border border-dashed border-slate-300 text-xs text-slate-500">
           Drop condition here
         </span>
@@ -90,15 +98,13 @@ function Gap({
   );
 }
 
-export function GroupConditions({
-  children,
-  ...props
-}: GroupProps & { children: ReactNode }) {
-  // Keep each droppable keyed by its position, independent of the moving rules.
-  const items = Children.toArray(children);
-  const slot = (gap: number) => <Gap key={`gap-${gap}`} {...props} gap={gap} />;
-  return [
-    ...items.flatMap((child, gap) => [slot(gap), child]),
-    slot(items.length),
-  ];
+export function isInsideGroup(
+  element: Element | null | undefined,
+  x: number,
+  y: number,
+) {
+  const bounds = element?.parentElement?.getBoundingClientRect();
+  if (!bounds) return false;
+  const { left, right, top, bottom } = bounds;
+  return x >= left && x <= right && y >= top && y <= bottom;
 }

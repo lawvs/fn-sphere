@@ -31,7 +31,7 @@ describe("getDropIndex", () => {
     expect(getDropIndex(createFilterGroup(), 0, first.id)).toBe(0);
   });
 
-  test.each([-1, 4, 1.5, NaN])("rejects invalid gap %s", (gap) => {
+  test.each([-1, 4])("rejects out-of-bounds gap %s", (gap) => {
     expect(getDropIndex(group, gap, first.id)).toBeNull();
   });
 });

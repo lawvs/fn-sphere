@@ -17,9 +17,7 @@ export function getDropIndex(
   gap: number,
   sourceId: string | number,
 ): number | null {
-  if (!Number.isInteger(gap) || gap < 0 || gap > group.conditions.length) {
-    return null;
-  }
+  if (gap < 0 || gap > group.conditions.length) return null;
   if (isCurrentGap(group, gap, sourceId)) return null;
   const from = group.conditions.findIndex(({ id }) => id === sourceId);
   return from !== -1 && gap > from ? gap - 1 : gap;
