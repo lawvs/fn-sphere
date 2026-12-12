@@ -1,4 +1,4 @@
-import type { FlowEdgeSpec, FlowSpec } from "../schema.js";
+import type { FlowEdgeSpec, FlowFnNodeSpec, FlowSpec } from "../schema.js";
 
 // Keeps the first item per key and reports every later repeat.
 export const indexUnique = <T>(
@@ -31,7 +31,6 @@ export const inspectGraph = (flow: FlowSpec) => {
   const inputNodes = flow.nodes.filter((node) => node.type === "input");
   const outputNodes = flow.nodes.filter((node) => node.type === "output");
   const outputNode = outputNodes.length === 1 ? outputNodes[0] : undefined;
-  const fnNodes = flow.nodes.filter((node) => node.type === "fn");
 
   const incomingEdges = new Map<string, Map<number, FlowEdgeSpec[]>>();
   for (const edge of flow.edges) {
@@ -54,6 +53,16 @@ export const inspectGraph = (flow: FlowSpec) => {
     }
   }
 
+  const fnNodes: FlowFnNodeSpec[] = [];
+  const unreachable: FlowFnNodeSpec[] = [];
+  if (outputNode) {
+    for (const node of flow.nodes) {
+      if (node.type !== "fn") continue;
+      if (reachable.has(node.id)) fnNodes.push(node);
+      else unreachable.push(node);
+    }
+  }
+
   return {
     duplicateNodeIds,
     duplicateEdgeIds,
@@ -62,10 +71,8 @@ export const inspectGraph = (flow: FlowSpec) => {
     inputNode: inputNodes[0],
     outputNode,
     nodeById,
-    fnNodes: fnNodes.filter((node) => reachable.has(node.id)),
-    unreachable: outputNode
-      ? fnNodes.filter((node) => !reachable.has(node.id))
-      : [],
+    fnNodes,
+    unreachable,
     edges: flow.edges.filter((edge) => reachable.has(edge.target)),
     getIncomingEdges: (id: string, handle: number): FlowEdgeSpec[] =>
       incomingEdges.get(id)?.get(handle) ?? [],
